@@ -27,7 +27,7 @@ Copilot エージェントに定型業務を依頼し、稼働状況をリアル
 - 数値集計を LLM にやらせない。スクリプトを書かせて実行させる(architecture.md §8.1)
 - エラーは握りつぶさず UI に理由が出るまで通す
 - UI の機能を追加・変更するときは右クリックメニュー([requirements.md](docs/requirements.md) §3.6)も併せて設計し、§3.6 の表を更新する
-- 外部クレート追加は必要最小限、追加時は理由をコメントに残す(公式 `github-copilot-sdk` 以外の Copilot 系クレート禁止)
+- 外部クレート追加は必要最小限、追加時は理由をコメントに残す(公式 SDK 以外の Copilot 系クレート禁止。公式は 2.x で `github-copilot-sdk` から `copilot-sdk` に改名済みで、Cargo.toml では package 指定の別名 `github-copilot-sdk` として使う)
 
 ## 開発コマンド
 

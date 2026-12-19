@@ -19,9 +19,9 @@ use github_copilot_sdk::session_events::{
 };
 use github_copilot_sdk::types::{
     CustomAgentConfig, MessageOptions, PermissionRequestData, PermissionRequestKind, RequestId,
-    ResumeSessionConfig, SessionConfig, SessionEvent, SessionId,
+    ResumeSessionOptions as ResumeSessionConfig, CreateSessionOptions as SessionConfig, SessionEvent, SessionId,
 };
-use github_copilot_sdk::{CliProgram, Client, ClientOptions};
+use github_copilot_sdk::{CliProgram, Client, ClientMode, ClientOptions, RuntimeConnection, SpawnedProcessOptions};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -505,6 +505,9 @@ impl UserInputHandler for UiUserInputHandler {
     fn handle<'life0, 'async_trait>(
         &'life0 self,
         session_id: SessionId,
+        // SDK 1.0.35 で追加された SDK 側の request_id。UI 側の採番(next_request_id)を
+        // そのまま使うので未使用。
+        _sdk_request_id: Option<RequestId>,
         question: String,
         choices: Option<Vec<String>>,
         allow_freeform: Option<bool>,
@@ -1110,7 +1113,7 @@ pub async fn run_task(
     mut cancel: tokio::sync::oneshot::Receiver<()>,
     sink: impl Fn(AppEvent) + Send + Sync + 'static,
 ) -> Result<RunOutcome, String> {
-    let client = Client::start(ClientOptions::new().with_program(CliProgram::Path(cli_path)))
+    let client = Client::start(client_options(cli_path))
         .await
         .map_err(|e| with_hint(&format!("Copilot CLI を起動できません: {e}")))?;
 
@@ -1162,14 +1165,13 @@ pub async fn run_task(
     // ResumeSessionConfig にもそのまま再指定し、with_continue_pending_work(true) を付ける。
     let session_result = if let Some(resume_id) = &spec.resume_session_id {
         let mut config = ResumeSessionConfig::new(SessionId::from(resume_id.clone()))
-            .with_permission_handler(permission_handler)
-            .with_user_input_handler(user_input_handler)
-            .with_custom_agents(custom_agents)
-            .with_agent(spec.selected_agent_name.clone())
+            .with_permissions(|p| p.with_on_request(permission_handler))
+            .with_interaction(|i| i.with_on_user_input_request(user_input_handler))
+            .with_agents(|a| a.with_definitions(custom_agents).with_selected(spec.selected_agent_name.clone()))
             .with_working_directory(spec.working_directory.clone())
             .with_continue_pending_work(true);
         if !simple_denied.is_empty() {
-            config = config.with_excluded_tools(simple_denied);
+            config = config.with_tools(|t| t.with_excluded_tools(simple_denied));
         }
         if let Some(model) = &spec.session_model {
             config = config.with_model(model.clone());
@@ -1177,13 +1179,12 @@ pub async fn run_task(
         client.resume_session(config).await
     } else {
         let mut config = SessionConfig::default()
-            .with_permission_handler(permission_handler)
-            .with_user_input_handler(user_input_handler)
-            .with_custom_agents(custom_agents)
-            .with_agent(spec.selected_agent_name.clone())
+            .with_permissions(|p| p.with_on_request(permission_handler))
+            .with_interaction(|i| i.with_on_user_input_request(user_input_handler))
+            .with_agents(|a| a.with_definitions(custom_agents).with_selected(spec.selected_agent_name.clone()))
             .with_working_directory(spec.working_directory.clone());
         if !simple_denied.is_empty() {
-            config = config.with_excluded_tools(simple_denied);
+            config = config.with_tools(|t| t.with_excluded_tools(simple_denied));
         }
         if let Some(model) = &spec.session_model {
             config = config.with_model(model.clone());
@@ -1376,7 +1377,7 @@ pub struct ModelCatalog {
 /// 契約プランによる差も将来のモデル追加・廃止もそのまま反映される。組織ポリシーで
 /// 無効(policy.state = disabled)のモデルは選ばせない。
 pub async fn list_models(cli_path: PathBuf) -> Result<ModelCatalog, String> {
-    let client = Client::start(ClientOptions::new().with_program(CliProgram::Path(cli_path)))
+    let client = Client::start(client_options(cli_path))
         .await
         .map_err(|e| with_hint(&format!("Copilot CLI を起動できません: {e}")))?;
 
@@ -1406,7 +1407,9 @@ pub async fn list_models(cli_path: PathBuf) -> Result<ModelCatalog, String> {
 /// 丸ごとログやエラー文に出さないこと。ここで取り出すのはプラン名だけ。
 async fn current_plan(client: &Client) -> Option<String> {
     let auth = client.rpc().account().get_current_auth().await.ok()?;
-    Some(auth.auth_info?.get("copilotUser")?.get("copilot_plan")?.as_str()?.to_string())
+    // SDK 1.0.35 以降 auth_info は型付き enum になったので、従来どおり JSON 経由で読む。
+    let info = serde_json::to_value(auth.auth_info?).ok()?;
+    Some(info.get("copilotUser")?.get("copilot_plan")?.as_str()?.to_string())
 }
 
 // ===== クレジット(プレミアムリクエスト)の保有・使用状況 =====
@@ -1427,7 +1430,7 @@ pub struct CreditStatus {
 /// `premium_interactions` の利用枠を Copilot に問い合わせる。
 /// モデル一覧と同じく、取得のたびに Client を起動して止める(キャッシュを避ける)。
 pub async fn get_credit_status(cli_path: PathBuf) -> Result<CreditStatus, String> {
-    let client = Client::start(ClientOptions::new().with_program(CliProgram::Path(cli_path)))
+    let client = Client::start(client_options(cli_path))
         .await
         .map_err(|e| with_hint(&format!("Copilot CLI を起動できません: {e}")))?;
     let quota = client.rpc().account().get_quota().await;
@@ -1584,14 +1587,13 @@ async fn one_shot(
     request: String,
     timeout: Duration,
 ) -> Result<String, String> {
-    let client = Client::start(ClientOptions::new().with_program(CliProgram::Path(cli_path)))
+    let client = Client::start(client_options(cli_path))
         .await
         .map_err(|e| with_hint(&format!("Copilot CLI を起動できません: {e}")))?;
 
     let agent_name = agent.name.clone();
     let mut config = SessionConfig::default()
-        .with_custom_agents(vec![agent.with_tools(Vec::<String>::new())])
-        .with_agent(agent_name)
+        .with_agents(|a| a.with_definitions(vec![agent.with_tools(Vec::<String>::new())]).with_selected(agent_name))
         .with_working_directory(working_directory);
     if let Some(model) = session_model {
         config = config.with_model(model);
@@ -2117,4 +2119,12 @@ mod tests {
         let input = pi("write", None);
         assert_eq!(suggest_allow_pattern(&input), None);
     }
+}
+
+/// CLI を明示パスで子プロセス起動する設定。SDK 2.x では program が RuntimeConnection 配下になり、
+/// ClientMode が必須。CodingAgent は従来(1.x)と同じ「Copilot CLI 相当の既定動作」。
+fn client_options(cli_path: std::path::PathBuf) -> ClientOptions {
+    ClientOptions::new(ClientMode::CodingAgent).with_runtime(RuntimeConnection::SpawnedStdio(
+        SpawnedProcessOptions::new().with_program(CliProgram::Path(cli_path)),
+    ))
 }

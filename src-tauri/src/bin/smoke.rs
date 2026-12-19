@@ -1,5 +1,5 @@
 // SDK 疎通確認バイナリ(docs/development.md §4 ステップ1)。UI 不要。
-// CLI パスはハードコードせず、環境変数 COPILOT_CLI_PATH を ClientOptions::default() に読ませる。
+// CLI パスはハードコードせず、環境変数 COPILOT_CLI_PATH を ClientOptions::new(ClientMode::CodingAgent) に読ませる。
 // 実行例(PowerShell):
 //   $env:COPILOT_CLI_PATH = "...\copilot.exe"; cargo run --bin smoke
 
@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use github_copilot_sdk::handler::ApproveAllHandler;
-use github_copilot_sdk::types::{MessageOptions, SessionConfig, SessionEvent};
-use github_copilot_sdk::{Client, ClientOptions};
+use github_copilot_sdk::types::{CreateSessionOptions as SessionConfig, MessageOptions, SessionEvent};
+use github_copilot_sdk::{Client, ClientMode, ClientOptions, RuntimeConnection, SpawnedProcessOptions};
 
 fn print_event(event: &SessionEvent) {
     println!("[{}] agent_id={:?}", event.event_type, event.agent_id);
@@ -35,10 +35,10 @@ fn print_event(event: &SessionEvent) {
 // From 変換がないため、Box<dyn Error> で両方まとめて ? 伝播する。
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let client = Client::start(ClientOptions::default()).await?;
+    let client = Client::start(ClientOptions::new(ClientMode::CodingAgent).with_runtime(RuntimeConnection::SpawnedStdio(SpawnedProcessOptions::new()))).await?;
 
     let session = client
-        .create_session(SessionConfig::default().with_permission_handler(Arc::new(ApproveAllHandler)))
+        .create_session(SessionConfig::default().with_permissions(|p| p.with_on_request(Arc::new(ApproveAllHandler))))
         .await?;
 
     let mut events = session.subscribe();

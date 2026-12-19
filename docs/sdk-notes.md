@@ -69,6 +69,12 @@ client.stop().await?;
   そのまま使える見込み(公式の Tauri 統合ガイドは存在しない。ステップ1で実証する)
 - Cargo.toml への追加(ステップ1で有効化):
   `github-copilot-sdk = { version = "1.0.9", default-features = false }`
+  (2026-12-19 更新: CLI 1.0.129 はプロトコル v4 で、`github-copilot-sdk` 1.0.35 は v3 止まり。
+  公式 SDK は 2.x でクレート名が **`copilot-sdk`** に改名されたため `package = "copilot-sdk", version = "2.0.16"` に移行。
+  2.x の変更点: `Client::start` に `runtime` feature が必須 / `ClientOptions::new(ClientMode)` + `with_runtime(RuntimeConnection::SpawnedStdio(SpawnedProcessOptions::new().with_program(..)))` /
+  `SessionConfig`→`CreateSessionOptions`、`ResumeSessionConfig`→`ResumeSessionOptions` / ハンドラ・エージェント・除外ツールは
+  `with_permissions` `with_interaction` `with_agents` `with_tools` のクロージャ形式 / `UserInputHandler::handle` に第2引数 `request_id` /
+  `AuthInfo` が型付き enum。下記 1.0.9 時点の記述は旧 API 名のまま)
 
 ## ステップ1 疎通確認の結果(2026-08-12 実機検証)
 
