@@ -24,6 +24,7 @@ import type { AgentRow, TreeState } from "./tree";
 import { sessionSummary } from "./sessions";
 import { chatUrlTransform, rehypeLinkifyPaths } from "./mdLinks";
 import { AGENTS_CHANGED } from "./AgentEditor";
+import DeletedAgents from "./DeletedAgents";
 import { useContextMenu } from "./contextMenu";
 import type { MenuItem } from "./contextMenu";
 
@@ -1355,6 +1356,7 @@ export default function App() {
           </button>
         </div>
         {newAgentError && <p className="error">⚠ {newAgentError}</p>}
+        <DeletedAgents reloadKey={agents.length} onRestored={() => void reloadAgents()} />
         {agents.length === 0 && !error && <p className="muted">定義がありません</p>}
         <ul>
           {agents.map((a) => {

@@ -524,7 +524,17 @@ export default function AgentEditor({ agentId }: { agentId: string }) {
           )}
         </div>
       )}
-      {definition?.scope === "personal" && <AgentHistory agentId={id} reloadKey={defSaveStatus} />}
+      {definition?.scope === "personal" && <AgentHistory
+          agentId={id}
+          reloadKey={defSaveStatus}
+          dirty={defDirty}
+          onRestored={() => {
+            invoke<AgentDefinitionDto>("get_agent_definition", { agentId: id })
+              .then(loadDefinition)
+              .catch((e) => setDefinitionError(String(e)));
+            void emit(AGENTS_CHANGED);
+          }}
+        />}
       <div className="config-form">
         <h3>入出力設定</h3>
         <label>

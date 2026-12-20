@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { confirm } from "@tauri-apps/plugin-dialog";
 import { useContextMenu } from "./contextMenu";
 import type { AgentDiffLine, AgentVersion } from "./types";
 
@@ -7,7 +8,21 @@ const MARK: Record<AgentDiffLine["kind"], string> = { add: "+", del: "−", ctx:
 
 /** 個人定義の変更履歴(docs/plan-agent-versioning.md 段階1: 一覧と差分の表示のみ)。
  * 開いたときに取得する(git を呼ぶので、閉じている間は何もしない)。 */
-export default function AgentHistory({ agentId, reloadKey }: { agentId: string; reloadKey: string | null }) {
+export default function AgentHistory({
+  agentId,
+  reloadKey,
+  dirty,
+  onRestored,
+}: {
+  agentId: string;
+  reloadKey: string | null;
+  /** フォームに未保存の編集があるか(戻すと失われるので確認に使う) */
+  dirty: boolean;
+  /** 戻した後に、親がフォームと一覧を取り直す */
+  onRestored: () => void;
+}) {
+  const [status, setStatus] = useState<string | null>(null);
+  const [tick, setTick] = useState(0); // 戻した後に一覧を取り直す
   const [open, setOpen] = useState(false);
   const [versions, setVersions] = useState<AgentVersion[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +41,7 @@ export default function AgentHistory({ agentId, reloadKey }: { agentId: string; 
         setBase(null);
       })
       .catch((e) => setError(String(e)));
-  }, [open, agentId, reloadKey]);
+  }, [open, agentId, reloadKey, tick]);
 
   useEffect(() => {
     if (!selected) {
@@ -38,6 +53,19 @@ export default function AgentHistory({ agentId, reloadKey }: { agentId: string; 
       .catch((e) => setError(String(e)));
   }, [agentId, selected, base]);
 
+  async function restore(v: AgentVersion) {
+    const warn = dirty ? "\n\n保存していない編集は失われます。" : "";
+    if (!(await confirm(`この版(${v.shortId})の内容に戻します。戻したことも新しい版として残り、あとからまた戻せます。${warn}`, { title: "この版に戻す", kind: "warning" }))) return;
+    try {
+      await invoke("restore_agent_version", { agentId, version: v.id });
+      setStatus(`✅ 版 ${v.shortId} に戻しました`);
+      setTick((t) => t + 1);
+      onRestored();
+    } catch (e) {
+      setStatus(`⚠ 戻せませんでした: ${e}`);
+    }
+  }
+
   const label = (v: AgentVersion) => `${v.shortId}  ${new Date(v.time).toLocaleString("ja-JP")}  ${v.author}  ${v.message}`;
 
   return (
@@ -46,7 +74,7 @@ export default function AgentHistory({ agentId, reloadKey }: { agentId: string; 
       {error && <p className="error">⚠ {error}</p>}
       {open && !error && versions.length === 0 && <p className="muted">まだ履歴がありません。</p>}
       <ul className="history-list">
-        {versions.map((v) => (
+        {versions.map((v, i) => (
           <li
             key={v.id}
             className={v.id === selected ? "selected" : ""}
@@ -61,6 +89,7 @@ export default function AgentHistory({ agentId, reloadKey }: { agentId: string; 
                   ? [{ label: "選んだ版と比較", onClick: () => { setBase(v.id); } }]
                   : []),
                 { label: "差分をコピー", onClick: () => void navigator.clipboard.writeText(diffText(diff)) },
+                ...(i > 0 ? ["separator" as const, { label: "この版に戻す", onClick: () => void restore(v) }] : []),
               ])
             }
           >
@@ -68,6 +97,14 @@ export default function AgentHistory({ agentId, reloadKey }: { agentId: string; 
           </li>
         ))}
       </ul>
+      {status && <p className="muted">{status}</p>}
+      {selected && versions[0]?.id !== selected && (
+        <div className="run-controls">
+          <button type="button" onClick={() => void restore(versions.find((v) => v.id === selected)!)}>
+            この版に戻す
+          </button>
+        </div>
+      )}
       {selected && (
         <pre className="diff-view" onContextMenu={(e) => openMenu(e, [{ label: "差分をコピー", onClick: () => void navigator.clipboard.writeText(diffText(diff)) }])}>
           {diff.length === 0 ? "(差分なし)" : diff.map((l, i) => (

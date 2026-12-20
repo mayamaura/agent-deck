@@ -96,6 +96,24 @@ fn list_agent_versions(state: State<AppState>, agent_id: String) -> Result<Vec<v
     history(state.data_dir()?)?.list(&agent_id)
 }
 
+/// 選んだ版の内容に戻す(新しい版として記録。個人定義のみ)。
+#[tauri::command]
+fn restore_agent_version(state: State<AppState>, agent_id: String, version: String) -> Result<(), String> {
+    validate_agent_id(&agent_id)?;
+    history(state.data_dir()?)?.restore(&agent_id, &version)
+}
+
+#[tauri::command]
+fn list_deleted_agents(state: State<AppState>) -> Result<Vec<String>, String> {
+    history(state.data_dir()?)?.deleted()
+}
+
+#[tauri::command]
+fn restore_deleted_agent(state: State<AppState>, agent_id: String) -> Result<(), String> {
+    validate_agent_id(&agent_id)?;
+    history(state.data_dir()?)?.restore_deleted(&agent_id)
+}
+
 #[tauri::command]
 fn get_agent_diff(state: State<AppState>, agent_id: String, version: String, from: Option<String>) -> Result<Vec<versions::DiffLine>, String> {
     validate_agent_id(&agent_id)?;
@@ -1257,6 +1275,9 @@ fn main() {
             save_agent_definition,
             list_agent_versions,
             get_agent_diff,
+            restore_agent_version,
+            list_deleted_agents,
+            restore_deleted_agent,
             create_agent_definition,
             draft_agent_definition,
             list_models,

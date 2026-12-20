@@ -79,7 +79,19 @@ impl History {
     /// 初回は既存ファイルが「初期状態」の版になる。
     pub fn record(&self, author: &str, message: &str) -> Result<(), String> {
         self.ensure_init()?;
-        self.git(&["add", "-A", "--", FILE_GLOB], author)?;
+        // 追跡済みの変更・削除は -u、新規は存在するファイルを名前で渡す
+        // (glob の pathspec は、該当ファイルが 1 つも無いと git add が失敗するため使わない)
+        self.git(&["add", "-u"], author)?;
+        let names: Vec<String> = std::fs::read_dir(&self.work_tree)
+            .map_err(|e| format!("{} を読めません: {e}", self.work_tree.display()))?
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.ends_with(".agent.md"))
+            .collect();
+        if !names.is_empty() {
+            let mut args = vec!["add", "--"];
+            args.extend(names.iter().map(String::as_str));
+            self.git(&args, author)?;
+        }
         let (clean, _) = self.git(&["diff", "--cached", "--quiet"], author)?;
         if clean {
             return Ok(());
@@ -106,6 +118,55 @@ impl History {
                 })
             })
             .collect())
+    }
+
+    /// 指定の版の内容で作業フォルダのファイルを書き戻し、「戻した」ことを新しい版として記録する
+    /// (履歴は消さない。戻したこと自体も後から戻せる)。
+    pub fn restore(&self, agent_id: &str, version: &str) -> Result<(), String> {
+        check_rev(version)?;
+        // 書き戻しで消えるアプリ外の変更を先に記録する
+        self.record("人", "(アプリ外での変更)")?;
+        let file = format!("{agent_id}.agent.md");
+        let (_, content) = self.git(&["show", &format!("{version}:{file}")], "agent-deck")?;
+        let short: String = version.chars().take(7).collect();
+        std::fs::write(self.work_tree.join(&file), content)
+            .map_err(|e| format!("{file} を書き戻せません: {e}"))?;
+        self.record("人", &format!("{agent_id} を版 {short} に戻す"))
+    }
+
+    /// 履歴にあるが作業フォルダに無い(削除された)エージェント ID。
+    pub fn deleted(&self) -> Result<Vec<String>, String> {
+        self.record("人", "(アプリ外での変更)")?;
+        let (head_ok, _) = self.git(&["rev-parse", "--verify", "-q", "HEAD"], "agent-deck")?;
+        if !head_ok {
+            return Ok(Vec::new());
+        }
+        let (_, out) = self.git(&["log", "--format=", "--name-only", "--diff-filter=AM", "--", FILE_GLOB], "agent-deck")?;
+        let mut ids: Vec<String> = out
+            .lines()
+            .filter_map(|l| l.strip_suffix(".agent.md"))
+            .filter(|id| !self.work_tree.join(format!("{id}.agent.md")).exists())
+            .map(String::from)
+            .collect();
+        ids.sort();
+        ids.dedup();
+        Ok(ids)
+    }
+
+    /// 削除されたエージェントを、消される直前の内容で復元する。
+    pub fn restore_deleted(&self, agent_id: &str) -> Result<(), String> {
+        let file = format!("{agent_id}.agent.md");
+        if self.work_tree.join(&file).exists() {
+            return Err(format!("{agent_id} は既に存在します"));
+        }
+        self.record("人", "(アプリ外での変更)")?;
+        let (_, hash) = self.git(&["log", "-1", "--format=%H", "--diff-filter=D", "--", &file], "agent-deck")?;
+        let hash = hash.trim();
+        if hash.is_empty() {
+            return Err(format!("{agent_id} の削除履歴が見つかりません"));
+        }
+        // 削除コミットの親 = 最後に存在した版
+        self.restore(agent_id, &self.git(&["rev-parse", &format!("{hash}^")], "agent-deck")?.1.trim().to_string())
     }
 
     /// `to` の版と `from`(省略時は直前の版。無ければ空)の差分。
@@ -202,6 +263,16 @@ mod tests {
         let first = h.diff("a", &vs[1].id, None).unwrap(); // 最初の版 = 全行追加
         assert!(first.iter().all(|l| l.kind != "del"));
         assert!(!work.join(".git").exists()); // 定義フォルダを汚さない
+        // 元に戻す: 初期の版へ。履歴は消えず、戻したことが新しい版になる
+        h.restore("a", &vs[1].id).unwrap();
+        assert_eq!(std::fs::read_to_string(work.join("a.agent.md")).unwrap(), "one\n");
+        assert_eq!(h.list("a").unwrap().len(), 3);
+        // 削除 → 復元
+        std::fs::remove_file(work.join("a.agent.md")).unwrap();
+        assert_eq!(h.deleted().unwrap(), vec!["a".to_string()]);
+        h.restore_deleted("a").unwrap();
+        assert_eq!(std::fs::read_to_string(work.join("a.agent.md")).unwrap(), "one\n");
+        assert!(h.deleted().unwrap().is_empty());
         std::fs::remove_dir_all(&base).ok();
     }
 }
