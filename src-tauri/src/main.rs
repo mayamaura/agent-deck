@@ -96,6 +96,56 @@ fn list_agent_versions(state: State<AppState>, agent_id: String) -> Result<Vec<v
     history(state.data_dir()?)?.list(&agent_id)
 }
 
+/// 版のメモを付ける・消す(空文字で消す)。
+#[tauri::command]
+fn set_agent_version_note(state: State<AppState>, version: String, note: String) -> Result<(), String> {
+    history(state.data_dir()?)?.set_note(&version, &note)
+}
+
+/// Copilot に版の変更内容を要約させ、メモとして保存して返す(押したときだけ呼ぶ。自動では呼ばない)。
+#[tauri::command]
+async fn summarize_agent_version(app: tauri::AppHandle, agent_id: String, version: String) -> Result<String, String> {
+    validate_agent_id(&agent_id)?;
+    let (cli_path, model, workdir, hist) = {
+        let state = app.state::<AppState>();
+        let data_dir = state.data_dir()?.clone();
+        let cfg = config::load_app_config(&data_dir)?;
+        let cli_path = copilot::resolve_cli_path(cfg.copilot_cli_path.as_deref())?;
+        let workdir = data_dir.join("workspace");
+        std::fs::create_dir_all(&workdir)
+            .map_err(|e| format!("ワークスペースフォルダを作成できません({}): {e}", workdir.display()))?;
+        (cli_path, cfg.default_model.clone(), workdir, history(&data_dir)?)
+    };
+    let diff = hist
+        .diff(&agent_id, &version, None)?
+        .iter()
+        .map(|l| match l.kind.as_str() {
+            "add" => format!("+ {}", l.text),
+            "del" => format!("- {}", l.text),
+            _ => format!("  {}", l.text),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let summary = copilot::summarize_diff(cli_path, model, workdir, &diff).await?;
+    hist.set_note(&version, &summary)?;
+    Ok(summary)
+}
+
+/// 「この実行時の定義」: 実行時の版の全文と、今の定義との差分。
+#[tauri::command]
+fn get_agent_version_view(state: State<AppState>, agent_id: String, version: String) -> Result<VersionView, String> {
+    validate_agent_id(&agent_id)?;
+    let h = history(state.data_dir()?)?;
+    Ok(VersionView { text: h.show_at(&agent_id, &version)?, diff_to_current: h.diff_to_current(&agent_id, &version)? })
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VersionView {
+    text: String,
+    diff_to_current: Vec<versions::DiffLine>,
+}
+
 /// 選んだ版の内容に戻す(新しい版として記録。個人定義のみ)。
 #[tauri::command]
 fn restore_agent_version(state: State<AppState>, agent_id: String, version: String) -> Result<(), String> {
@@ -874,6 +924,12 @@ fn spawn_task_inner(
     let agent_name = selected.name.clone();
     let agent_source_path = selected.source_path.clone();
     let agent_scope = selected.scope;
+    // 実行時の定義の版(個人定義のみ)。実行中に定義を直されても、この実行の版は変わらない。
+    let definition_version = if agent_scope == agents::AgentScope::Personal {
+        history(&data_dir).ok().and_then(|h| h.current_version(&agent_id).ok().flatten())
+    } else {
+        None
+    };
     // エージェント定義の model > アプリの defaultModel > SDK 既定(docs/open-questions.md #3)。
     // 実機検証(2026-09-17、SDK 1.0.9): CustomAgentConfig.model は無視され、実際に反映されるのは
     // SessionConfig::with_model(セッション全体)だけ(docs/sdk-notes.md「カスタムエージェント」節)。
@@ -1040,6 +1096,7 @@ fn spawn_task_inner(
                 // タスク自体は(成功/失敗/中断のいずれでも)終わっているため、追記に失敗しても
                 // TaskFailed イベントは出さず eprintln に留める(UI にはもう出しようがない)。
                 let mut entry = history::entry_from_outcome(&agent_id, &prompt_for_history, &outcome, trigger);
+                entry.definition_version = definition_version.clone();
                 // 新規セッションの最初の行にだけ AI の見出しを付ける(続きの依頼は最初の行の見出しを使う)。
                 // 見出しは飾りなので、失敗してもタスクの結果は変えず eprintln に留める
                 // (UI は依頼文の1行目で代用する)。
@@ -1321,6 +1378,9 @@ fn main() {
             list_agent_versions,
             get_agent_diff,
             restore_agent_version,
+            set_agent_version_note,
+            summarize_agent_version,
+            get_agent_version_view,
             list_deleted_agents,
             restore_deleted_agent,
             create_agent_definition,

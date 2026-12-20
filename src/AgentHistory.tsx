@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useContextMenu } from "./contextMenu";
@@ -30,6 +30,9 @@ export default function AgentHistory({
   const [base, setBase] = useState<string | null>(null); // null = 直前の版との比較
   const [diff, setDiff] = useState<AgentDiffLine[]>([]);
   const { menu, openMenu } = useContextMenu();
+  const [noteDraft, setNoteDraft] = useState("");
+  const [summarizing, setSummarizing] = useState(false);
+  const noteRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -52,6 +55,37 @@ export default function AgentHistory({
       .then(setDiff)
       .catch((e) => setError(String(e)));
   }, [agentId, selected, base]);
+
+  // 選んだ版のメモを入力欄へ(版を選び直したとき)
+  useEffect(() => {
+    setNoteDraft(versions.find((v) => v.id === selected)?.note ?? "");
+  }, [selected, versions]);
+
+  async function saveNote() {
+    if (!selected) return;
+    try {
+      await invoke("set_agent_version_note", { version: selected, note: noteDraft });
+      setStatus("✅ メモを保存しました");
+      setTick((t) => t + 1);
+    } catch (e) {
+      setStatus(`⚠ メモを保存できませんでした: ${e}`);
+    }
+  }
+
+  // Copilot に変更内容を要約させてメモにする。押したときだけ呼ぶ(自動では呼ばない)。
+  async function summarize(id: string) {
+    setSummarizing(true);
+    try {
+      const text = await invoke<string>("summarize_agent_version", { agentId, version: id });
+      setNoteDraft(text);
+      setStatus("✅ 変更内容の要約をメモに保存しました");
+      setTick((t) => t + 1);
+    } catch (e) {
+      setStatus(`⚠ 要約を作れませんでした: ${e}`);
+    } finally {
+      setSummarizing(false);
+    }
+  }
 
   async function restore(v: AgentVersion) {
     const warn = dirty ? "\n\n保存していない編集は失われます。" : "";
@@ -88,15 +122,33 @@ export default function AgentHistory({
                 ...(selected && selected !== v.id
                   ? [{ label: "選んだ版と比較", onClick: () => { setBase(v.id); } }]
                   : []),
+                { label: "メモを編集", onClick: () => { setSelected(v.id); setBase(null); setTimeout(() => noteRef.current?.focus(), 0); } },
+                { label: "Copilot で変更内容を要約", onClick: () => void summarize(v.id) },
                 { label: "差分をコピー", onClick: () => void navigator.clipboard.writeText(diffText(diff)) },
                 ...(i > 0 ? ["separator" as const, { label: "この版に戻す", onClick: () => void restore(v) }] : []),
               ])
             }
           >
             {label(v)}
+            {v.note && <span className="muted">  — {v.note}</span>}
           </li>
         ))}
       </ul>
+      {selected && (
+        <div className="run-controls">
+          <input
+            ref={noteRef}
+            type="text"
+            placeholder="この版のメモ(任意)"
+            value={noteDraft}
+            onChange={(e) => setNoteDraft(e.target.value)}
+          />
+          <button type="button" onClick={() => void saveNote()}>メモを保存</button>
+          <button type="button" disabled={summarizing} onClick={() => void summarize(selected)}>
+            {summarizing ? "要約中..." : "Copilot で要約"}
+          </button>
+        </div>
+      )}
       {status && <p className="muted">{status}</p>}
       {selected && versions[0]?.id !== selected && (
         <div className="run-controls">

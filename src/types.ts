@@ -117,6 +117,8 @@ export interface HistoryEntry {
   trigger: "manual" | "scheduled";
   // 会話の見出し(AI 生成)。新規セッションの最初の行にだけ入り、旧行・生成失敗時は空文字。
   title: string;
+  // 実行開始時の定義の版(個人定義のみ。履歴機能が使えない・旧行は null)
+  definitionVersion: string | null;
 }
 
 // src-tauri/src/schedule.rs Recurrence(weekday: 0=日〜6=土)
@@ -167,9 +169,16 @@ export interface AgentVersion {
   time: string;
   author: string;
   message: string;
+  note: string;
 }
 
 export interface AgentDiffLine {
   kind: "add" | "del" | "ctx" | "hunk";
   text: string;
+}
+
+// src-tauri/src/main.rs VersionView(get_agent_version_view の戻り値)
+export interface VersionView {
+  text: string;
+  diffToCurrent: AgentDiffLine[];
 }

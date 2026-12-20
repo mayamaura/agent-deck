@@ -24,6 +24,8 @@ pub struct Version {
     /// 「人」(Copilot による更新は段階 3 で「Copilot」を使う)
     pub author: String,
     pub message: String,
+    /// 利用者または Copilot が付けたメモ(git notes)。無ければ空文字
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -104,20 +106,53 @@ impl History {
     pub fn list(&self, agent_id: &str) -> Result<Vec<Version>, String> {
         self.record("人", "(アプリ外での変更)")?;
         let file = format!("{agent_id}.agent.md");
-        let (_, out) = self.git(&["log", "--format=%H%x1f%aI%x1f%an%x1f%s", "--", &file], "agent-deck")?;
+        let (_, out) = self.git(&["log", "--format=%H%x1f%aI%x1f%an%x1f%s%x1f%N%x1e", "--", &file], "agent-deck")?;
         Ok(out
-            .lines()
-            .filter_map(|l| {
-                let p: Vec<&str> = l.split('\x1f').collect();
-                (p.len() == 4).then(|| Version {
+            .split('\x1e')
+            .filter_map(|rec| {
+                let p: Vec<&str> = rec.trim_start_matches('\n').split('\x1f').collect();
+                (p.len() == 5).then(|| Version {
                     id: p[0].to_string(),
                     short_id: p[0].chars().take(7).collect(),
                     time: p[1].to_string(),
                     author: p[2].to_string(),
                     message: p[3].to_string(),
+                    note: p[4].trim().to_string(),
                 })
             })
             .collect())
+    }
+
+    /// 版のメモを付ける(空なら外す)。コミット自体は書き換えない(git notes)。
+    pub fn set_note(&self, version: &str, note: &str) -> Result<(), String> {
+        check_rev(version)?;
+        if note.trim().is_empty() {
+            self.git(&["notes", "remove", "--ignore-missing", version], "人")?;
+        } else {
+            self.git(&["notes", "add", "-f", "-m", note.trim(), version], "人")?;
+        }
+        Ok(())
+    }
+
+    /// そのエージェントの今の版(最新コミット)。履歴が無ければ None。
+    /// 実行履歴に「どの版の定義で動いたか」を残すために、実行開始時に呼ぶ。
+    pub fn current_version(&self, agent_id: &str) -> Result<Option<String>, String> {
+        self.record("人", "(アプリ外での変更)")?;
+        let (_, out) = self.git(&["log", "-1", "--format=%H", "--", &format!("{agent_id}.agent.md")], "agent-deck")?;
+        Ok(Some(out.trim().to_string()).filter(|h| !h.is_empty()))
+    }
+
+    /// 指定の版の定義ファイルの全文。
+    pub fn show_at(&self, agent_id: &str, version: &str) -> Result<String, String> {
+        check_rev(version)?;
+        Ok(self.git(&["show", &format!("{version}:{agent_id}.agent.md")], "agent-deck")?.1)
+    }
+
+    /// 指定の版と、今のファイルとの差分(今が無ければ全行削除に見える)。
+    pub fn diff_to_current(&self, agent_id: &str, version: &str) -> Result<Vec<DiffLine>, String> {
+        let before = self.show_at(agent_id, version)?;
+        let after = std::fs::read_to_string(self.work_tree.join(format!("{agent_id}.agent.md"))).unwrap_or_default();
+        self.diff_text(&before, &after)
     }
 
     /// 指定の版の内容で作業フォルダのファイルを書き戻し、「戻した」ことを新しい版として記録する
@@ -280,6 +315,15 @@ mod tests {
         h.restore("a", &vs[1].id).unwrap();
         assert_eq!(std::fs::read_to_string(work.join("a.agent.md")).unwrap(), "one\n");
         assert_eq!(h.list("a").unwrap().len(), 3);
+        // メモ・実行時の版
+        h.set_note(&vs[0].id, "手順を追記").unwrap();
+        let note_of = |id: &str| h.list("a").unwrap().into_iter().find(|v| v.id == id).unwrap().note;
+        assert_eq!(note_of(&vs[0].id), "手順を追記");
+        h.set_note(&vs[0].id, "").unwrap();
+        assert_eq!(note_of(&vs[0].id), "");
+        assert_eq!(h.current_version("a").unwrap(), Some(h.list("a").unwrap()[0].id.clone()));
+        assert_eq!(h.show_at("a", &vs[1].id).unwrap(), "one\n");
+        assert!(h.diff_to_current("a", &vs[0].id).unwrap().iter().any(|l| l.kind == "del" && l.text == "two"));
         // 保存前の変更案の差分(履歴には記録しない)
         let n = h.list("a").unwrap().len();
         let d = h.diff_text("x\ny\n", "x\nz\n").unwrap();

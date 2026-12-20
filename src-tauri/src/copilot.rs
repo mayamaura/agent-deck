@@ -1639,6 +1639,33 @@ pub async fn generate_title(
     Ok(title)
 }
 
+const SUMMARIZER_INSTRUCTIONS: &str = "あなたはエージェント定義の変更内容を短く要約する担当です。利用者が渡す差分(+ が追加、- が削除)を読み、何がどう変わったかを日本語で1文(60文字以内)にして返します。前置き・引用符・箇条書きは書かない。";
+
+/// 定義の版の差分から、変更内容の要約を作る(履歴の「メモ」に使う)。ツールなしの 1 往復。
+pub async fn summarize_diff(
+    cli_path: PathBuf,
+    session_model: Option<String>,
+    working_directory: PathBuf,
+    diff: &str,
+) -> Result<String, String> {
+    let clip: String = diff.chars().take(6000).collect();
+    let text = one_shot(
+        cli_path,
+        session_model,
+        working_directory,
+        CustomAgentConfig::new("agent-deck-summarizer".to_string(), SUMMARIZER_INSTRUCTIONS.to_string())
+            .with_description("定義の変更内容を要約する".to_string()),
+        clip,
+        Duration::from_secs(60),
+    )
+    .await?;
+    let s: String = text.trim().chars().take(120).collect();
+    if s.is_empty() {
+        return Err("要約が空でした".to_string());
+    }
+    Ok(s)
+}
+
 /// ツールなし・1 往復のテキスト生成。`tools: []`(全禁止)で、ファイルにも外部にも触れない。
 async fn one_shot(
     cli_path: PathBuf,

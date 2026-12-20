@@ -32,6 +32,10 @@ pub struct HistoryEntry {
     /// UI は依頼文の1行目で代用する。
     #[serde(default)]
     pub title: String,
+    /// 実行開始時の定義の版(個人定義の変更履歴の commit)。「この実行時の定義」を開くための鍵。
+    /// 共有定義・履歴機能が使えない環境・旧行では None。
+    #[serde(default)]
+    pub definition_version: Option<String>,
 }
 
 fn default_trigger() -> String {
@@ -72,6 +76,7 @@ pub fn entry_from_outcome(agent_id: &str, prompt: &str, outcome: &RunOutcome, tr
             .collect(),
         trigger: trigger.to_string(),
         title: String::new(),
+        definition_version: None,
     }
 }
 

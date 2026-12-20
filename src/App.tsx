@@ -25,6 +25,7 @@ import { sessionSummary } from "./sessions";
 import { chatUrlTransform, rehypeLinkifyPaths } from "./mdLinks";
 import { AGENTS_CHANGED } from "./AgentEditor";
 import DeletedAgents from "./DeletedAgents";
+import RunDefinitionView from "./RunDefinitionView";
 import { useContextMenu } from "./contextMenu";
 import type { MenuItem } from "./contextMenu";
 
@@ -528,6 +529,7 @@ export default function App() {
 
   const [newAgentId, setNewAgentId] = useState("");
   const [newAgentError, setNewAgentError] = useState<string | null>(null);
+  const [runDefinition, setRunDefinition] = useState<{ agentId: string; version: string } | null>(null);
 
   // 共有設定(docs/roadmap.md v0.2、決定ログ 2026-08-12: 共有フォルダ方式)。
   const [appConfig, setAppConfig] = useState<AppConfigDto | null>(null);
@@ -1153,6 +1155,9 @@ export default function App() {
       { label: "📋 依頼文をコピー", onClick: () => copyText(h.prompt, setHistoryError) },
       ...(h.summary
         ? [{ label: "📋 結果をコピー", onClick: () => copyText(h.summary, setHistoryError) }]
+        : []),
+      ...(h.definitionVersion
+        ? [{ label: "📜 この実行時の定義を見る", onClick: () => setRunDefinition({ agentId: h.agentId, version: h.definitionVersion! }) }]
         : []),
       { label: "📂 出力フォルダを開く", onClick: () => handleOpenOutputFolder(h.agentId, setHistoryError) },
     ];
@@ -1982,6 +1987,7 @@ export default function App() {
       </footer>
       </div>
       {menu}
+      {runDefinition && <RunDefinitionView {...runDefinition} onClose={() => setRunDefinition(null)} />}
     </>
   );
 }
