@@ -86,7 +86,8 @@ crates.io には Copilot CLI を制御する非公式クレートが複数存在
 | `open_output_folder` | `agent_id` | `()` | 出力先をエクスプローラで開く(`explorer` 直接起動、プラグイン不要) |
 | `open_input_folder` | `agent_id` | `()` | 入力フォルダを開く。既定が無いため未設定・不在はエラー |
 | `get_agent_definition` | `agent_id` | `AgentDefinitionDto` | 定義エディタ用の全文取得(v0.2) |
-| `save_agent_definition` | `agent_id`, 各フィールド | `()` | 個人スコープ定義の保存(共有はエラー) |
+| `save_agent_definition` | `agent_id`, 各フィールド | `()` | 個人スコープ定義の保存(共有はエラー)。計画: 保存後に版を記録 |
+| (計画)`list_agent_versions` / `get_agent_diff` / `restore_agent_version` / `propose_agent_update` | — | — | 変更履歴。git.exe を `--git-dir data/agent-history.git --work-tree <個人定義フォルダ>` で呼ぶ(versions.rs)。`propose_agent_update` はファイルを書かず変更案のみ返す。[plan-agent-versioning.md](plan-agent-versioning.md) |
 | `create_agent_definition` | `agent_id`, 各フィールド | `()` | 個人スコープに新規作成 |
 | `duplicate_agent` | `agent_id` | `()` | 共有定義を同 id で個人へ複製(複製して編集) |
 | `rename_agent_definition` | `agent_id`, `new_id` | `()` | 個人スコープ定義の ID 変更(.agent.md のリネーム + agents.json / schedules.json / workspace の付け替え。実行中・共有はエラー) |
@@ -148,6 +149,7 @@ SDK イベント → AppEvent の対応(ステップ2で実装。イベント名
    ├─ config.json               アプリ全体の設定
    ├─ agents.json               エージェントごとの入出力設定
    ├─ history.jsonl             実行履歴(追記のみ)
+   ├─ agent-history.git/        定義の変更履歴(計画。git-dir のみ。work-tree は個人定義フォルダ、対象は *.agent.md)
    ├─ agents/                   個人スコープの定義(agentDirs 未設定時の既定)
    ├─ shared-agents/            共有スコープの定義(同期先・アプリ内読み取り専用)
    ├─ shared-agents.meta.json   同期マニフェスト(同期元・時刻・sha256)

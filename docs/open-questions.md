@@ -19,6 +19,12 @@
 
 ## 決定ログ
 
+- 2026-12-20: 定義の履歴管理([plan-agent-versioning.md](plan-agent-versioning.md))の #11〜#14 を決定(ユーザー決定)。
+  #11 git は **git.exe を呼ぶ**(クレート追加なし。未導入なら履歴機能だけ無効にして理由を UI に出す)。
+  #12 置き場は **data/ 配下の別管理**(`data/agent-history.git` を git-dir、個人定義フォルダを work-tree にして、
+  定義フォルダに `.git` を作らない)。#13 対象は **`.agent.md` のみ**(`agents.json` は含めない)。
+  #14 Copilot 更新の採用は **全体の採用/却下のみ**(初回)。初回範囲は R5 の a・b・d を暫定採用(未確認)
+
 - 2026-09-17: #3 の実装をSDK実機検証に合わせて修正(ユーザー報告のバグ修正)。優先順位
   (エージェント定義 model > アプリ defaultModel > SDK 既定)自体は変えないが、伝達経路を
   `CustomAgentConfig.model` から `SessionConfig.model`(= `TaskSpec.session_model`)に変更。
