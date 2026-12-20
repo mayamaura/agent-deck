@@ -952,3 +952,4 @@ tbody tr:hover {
 .diff-add { background: rgba(60, 180, 90, 0.2); }
 .diff-del { background: rgba(220, 70, 70, 0.2); }
 .diff-hunk { opacity: 0.6; }
+.update-box { margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid rgba(128, 128, 128, 0.3); }

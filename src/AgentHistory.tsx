@@ -105,18 +105,23 @@ export default function AgentHistory({
           </button>
         </div>
       )}
-      {selected && (
-        <pre className="diff-view" onContextMenu={(e) => openMenu(e, [{ label: "差分をコピー", onClick: () => void navigator.clipboard.writeText(diffText(diff)) }])}>
-          {diff.length === 0 ? "(差分なし)" : diff.map((l, i) => (
-            <div key={i} className={`diff-${l.kind}`}>{MARK[l.kind]} {l.text}</div>
-          ))}
-        </pre>
-      )}
+      {selected && <DiffView lines={diff} openMenu={openMenu} />}
       {menu}
     </details>
   );
 }
 
-function diffText(lines: AgentDiffLine[]): string {
+export function diffText(lines: AgentDiffLine[]): string {
   return lines.map((l) => (l.kind === "hunk" ? l.text : `${MARK[l.kind]} ${l.text}`)).join("\n");
+}
+
+/** 差分の表示(履歴と Copilot の変更案で共用)。右クリックで「差分をコピー」。 */
+export function DiffView({ lines, openMenu }: { lines: AgentDiffLine[]; openMenu: ReturnType<typeof useContextMenu>["openMenu"] }) {
+  return (
+    <pre className="diff-view" onContextMenu={(e) => openMenu(e, [{ label: "差分をコピー", onClick: () => void navigator.clipboard.writeText(diffText(lines)) }])}>
+      {lines.length === 0 ? "(差分なし)" : lines.map((l, i) => (
+        <div key={i} className={`diff-${l.kind}`}>{MARK[l.kind]} {l.text}</div>
+      ))}
+    </pre>
+  );
 }

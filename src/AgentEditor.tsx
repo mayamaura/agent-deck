@@ -4,6 +4,7 @@ import { emit } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import AgentHistory from "./AgentHistory";
+import AgentUpdate from "./AgentUpdate";
 import type { AgentDefinitionDto, AgentSettings, DraftedAgent, ModelCatalog, ModelOption } from "./types";
 import {
   AGENT_TOOL_OPTIONS,
@@ -284,6 +285,30 @@ export default function AgentEditor({ agentId }: { agentId: string }) {
     }
   }
 
+  /** Copilot の変更案を採用する。未保存の編集があれば先に 1 版として退避する(R5d)。 */
+  async function adoptProposal(p: DraftedAgent, request: string) {
+    const fields = (f: { name: string; description: string; tools: string[] | null; body: string }) => ({
+      agentId: id,
+      name: f.name,
+      description: f.description,
+      tools: f.tools,
+      model: defForm.model.trim() || null,
+      body: f.body,
+    });
+    if (defDirty) {
+      await invoke("save_agent_definition", {
+        ...fields({ name: defForm.name, description: defForm.description, tools: composeAgentTools(defForm.tools), body: defForm.body }),
+        note: "(Copilot 更新前の編集を退避)",
+      });
+    }
+    await invoke("save_agent_definition", { ...fields(p), by: "copilot", note: `Copilot による更新: ${request.slice(0, 40)}` });
+    const next = { ...defForm, name: p.name, description: p.description, tools: decomposeAgentTools(p.tools), body: p.body };
+    setDefForm(next);
+    setSavedDefForm(next);
+    setDefSaveStatus("✅ Copilot の変更案を採用しました");
+    await emit(AGENTS_CHANGED);
+  }
+
   async function handleDraft() {
     const request = draftRequest.trim();
     if (!request) return;
@@ -360,6 +385,12 @@ export default function AgentEditor({ agentId }: { agentId: string }) {
             </>
           ) : (
             <>
+              <AgentUpdate
+                current={{ name: defForm.name, description: defForm.description, tools: composeAgentTools(defForm.tools), body: defForm.body }}
+                model={defForm.model.trim() || null}
+                blocked={defForm.id.trim() !== id ? "ID の変更を先に保存してください" : null}
+                onAdopt={adoptProposal}
+              />
               <label>
                 Copilot に下書きしてもらう(やりたいことを日本語で)
                 <textarea

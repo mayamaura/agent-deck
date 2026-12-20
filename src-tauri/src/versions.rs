@@ -169,6 +169,19 @@ impl History {
         self.restore(agent_id, &self.git(&["rev-parse", &format!("{hash}^")], "agent-deck")?.1.trim().to_string())
     }
 
+    /// 2 つのテキストの差分(保存前の変更案の表示用。履歴には何も記録しない)。
+    pub fn diff_text(&self, before: &str, after: &str) -> Result<Vec<DiffLine>, String> {
+        self.ensure_init()?;
+        let dir = self.git_dir.join("tmp-diff");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let (a, b) = (dir.join("before.md"), dir.join("after.md"));
+        std::fs::write(&a, before).map_err(|e| e.to_string())?;
+        std::fs::write(&b, after).map_err(|e| e.to_string())?;
+        let (a, b) = (a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned());
+        let (_, out) = self.git(&["diff", "--no-index", "--no-color", "-U3", &a, &b], "agent-deck")?;
+        Ok(parse_diff(&out))
+    }
+
     /// `to` の版と `from`(省略時は直前の版。無ければ空)の差分。
     pub fn diff(&self, agent_id: &str, to: &str, from: Option<&str>) -> Result<Vec<DiffLine>, String> {
         check_rev(to)?;
@@ -267,6 +280,11 @@ mod tests {
         h.restore("a", &vs[1].id).unwrap();
         assert_eq!(std::fs::read_to_string(work.join("a.agent.md")).unwrap(), "one\n");
         assert_eq!(h.list("a").unwrap().len(), 3);
+        // 保存前の変更案の差分(履歴には記録しない)
+        let n = h.list("a").unwrap().len();
+        let d = h.diff_text("x\ny\n", "x\nz\n").unwrap();
+        assert!(d.iter().any(|l| l.kind == "del" && l.text == "y") && d.iter().any(|l| l.kind == "add" && l.text == "z"));
+        assert_eq!(h.list("a").unwrap().len(), n);
         // 削除 → 復元
         std::fs::remove_file(work.join("a.agent.md")).unwrap();
         assert_eq!(h.deleted().unwrap(), vec!["a".to_string()]);

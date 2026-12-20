@@ -84,9 +84,9 @@ fn history(data_dir: &Path) -> Result<versions::History, String> {
 
 /// 定義の変更後に 1 版記録する。履歴の失敗で保存自体は失敗させない
 /// (理由は「変更履歴」タブを開いたとき list_agent_versions のエラーとして出る)。
-fn record_version(data_dir: &Path, message: &str) {
+fn record_version(data_dir: &Path, author: &str, message: &str) {
     if let Ok(h) = history(data_dir) {
-        let _ = h.record("人", message);
+        let _ = h.record(author, message);
     }
 }
 
@@ -256,6 +256,9 @@ fn save_agent_definition(
     tools: Option<Vec<String>>,
     model: Option<String>,
     body: String,
+    // 履歴に残す「誰が」「何を」。Copilot の変更案を採用したときだけ by="copilot"(既定は人の保存)
+    by: Option<String>,
+    note: Option<String>,
 ) -> Result<(), String> {
     let data_dir = state.data_dir()?;
     let cfg = config::load_app_config(data_dir)?;
@@ -268,10 +271,11 @@ fn save_agent_definition(
         .ok_or_else(|| format!("個人のエージェント定義が見つかりません(共有定義は編集できません): {agent_id}"))?;
     let content = render_agent_md(&name, &description, &model, &tools, &body);
     // 保存前の状態を先に記録する(アプリ外で直された分を上書きで失わないため)
-    record_version(data_dir, "(アプリ外での変更)");
+    record_version(data_dir, "人", "(アプリ外での変更)");
     std::fs::write(&existing.source_path, content)
         .map_err(|e| format!("{} に保存できません: {e}", existing.source_path.display()))?;
-    record_version(data_dir, &format!("{agent_id} を保存"));
+    let author = if by.as_deref() == Some("copilot") { "Copilot" } else { "人" };
+    record_version(data_dir, author, note.as_deref().unwrap_or(&format!("{agent_id} を保存")));
     Ok(())
 }
 
@@ -298,7 +302,7 @@ fn create_agent_definition(
     let path = target_dir.join(format!("{agent_id}.agent.md"));
     let content = render_agent_md(&name, &description, &model, &tools, &body);
     std::fs::write(&path, content).map_err(|e| format!("{} に保存できません: {e}", path.display()))?;
-    record_version(data_dir, &format!("{agent_id} を作成"));
+    record_version(data_dir, "人", &format!("{agent_id} を作成"));
     Ok(())
 }
 
@@ -326,6 +330,47 @@ async fn draft_agent_definition(app: tauri::AppHandle, request: String) -> Resul
         (cli_path, cfg.default_model.clone(), workdir)
     };
     copilot::draft_agent(cli_path, model, workdir, request).await
+}
+
+/// Copilot に既存定義の変更案を作らせる(docs/plan-agent-versioning.md R4)。
+/// ファイルには書かない。返すのは変更案と、現在の内容との差分(git diff 方式)。
+/// 採用(保存)は利用者が押したときに save_agent_definition(by="copilot")で行う。
+#[tauri::command]
+async fn propose_agent_update(
+    app: tauri::AppHandle,
+    name: String,
+    description: String,
+    tools: Option<Vec<String>>,
+    model: Option<String>,
+    body: String,
+    request: String,
+) -> Result<UpdateProposal, String> {
+    if request.trim().is_empty() {
+        return Err("どう直したいかを入力してください".to_string());
+    }
+    let (cli_path, session_model, workdir, hist) = {
+        let state = app.state::<AppState>();
+        let data_dir = state.data_dir()?.clone();
+        let cfg = config::load_app_config(&data_dir)?;
+        let cli_path = copilot::resolve_cli_path(cfg.copilot_cli_path.as_deref())?;
+        let workdir = data_dir.join("workspace");
+        std::fs::create_dir_all(&workdir)
+            .map_err(|e| format!("ワークスペースフォルダを作成できません({}): {e}", workdir.display()))?;
+        (cli_path, cfg.default_model.clone(), workdir, history(&data_dir)?)
+    };
+    let current = copilot::DraftedAgent { name, description, tools, body };
+    let proposed = copilot::update_agent(cli_path, session_model, workdir, &current, request.trim()).await?;
+    let before = render_agent_md(&current.name, &current.description, &model, &current.tools, &current.body);
+    let after = render_agent_md(&proposed.name, &proposed.description, &model, &proposed.tools, &proposed.body);
+    let diff = hist.diff_text(&before, &after)?;
+    Ok(UpdateProposal { proposed, diff })
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProposal {
+    proposed: copilot::DraftedAgent,
+    diff: Vec<versions::DiffLine>,
 }
 
 /// 定義エディタのモデル選択肢(docs/requirements.md §3.4)。一覧はアプリに持たず毎回
@@ -373,7 +418,7 @@ fn duplicate_agent(state: State<AppState>, agent_id: String) -> Result<(), Strin
     let text = std::fs::read_to_string(&shared.source_path)
         .map_err(|e| format!("{} を読めません: {e}", shared.source_path.display()))?;
     std::fs::write(&dest, text).map_err(|e| format!("{} に保存できません: {e}", dest.display()))?;
-    record_version(data_dir, &format!("{agent_id} を共有定義から複製"));
+    record_version(data_dir, "人", &format!("{agent_id} を共有定義から複製"));
     Ok(())
 }
 
@@ -407,7 +452,7 @@ fn rename_agent_definition(state: State<AppState>, agent_id: String, new_id: Str
     std::fs::rename(&existing.source_path, &dest).map_err(|e| {
         format!("{} を {} に変更できません: {e}", existing.source_path.display(), dest.display())
     })?;
-    record_version(data_dir, &format!("{agent_id} を {new_id} に ID 変更"));
+    record_version(data_dir, "人", &format!("{agent_id} を {new_id} に ID 変更"));
     rename_agent_data(data_dir, &agent_id, &new_id)
 }
 
@@ -455,7 +500,7 @@ fn delete_agent_definition(state: State<AppState>, agent_id: String) -> Result<(
         .ok_or_else(|| format!("個人のエージェント定義が見つかりません: {agent_id}"))?;
     std::fs::remove_file(&existing.source_path)
         .map_err(|e| format!("{} を削除できません: {e}", existing.source_path.display()))?;
-    record_version(data_dir, &format!("{agent_id} を削除"));
+    record_version(data_dir, "人", &format!("{agent_id} を削除"));
     Ok(())
 }
 
@@ -1280,6 +1325,7 @@ fn main() {
             restore_deleted_agent,
             create_agent_definition,
             draft_agent_definition,
+            propose_agent_update,
             list_models,
             get_credit_status,
             duplicate_agent,

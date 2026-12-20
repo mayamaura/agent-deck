@@ -1542,6 +1542,67 @@ pub async fn draft_agent(
     parse_drafted_agent(&text)
 }
 
+const UPDATER_AGENT_NAME: &str = "agent-deck-updater";
+
+/// 既存定義の更新役の Instructions。出力形式・ツール方針は下書き役(DRAFTER_INSTRUCTIONS)と同じで、
+/// 「頼まれた箇所だけ直し、他は一字一句保つ」点だけが違う(差分が小さいほど人が確認しやすい)。
+const UPDATER_INSTRUCTIONS: &str = r#"あなたは agent-deck(定型業務を AI エージェントに依頼する業務アプリ)の
+エージェント定義を直す担当です。利用者が渡す「現在の定義(JSON)」と「直したい内容」から、
+直した後の定義を JSON で 1 つだけ返します。
+
+## 前提
+あなたはツールを一切使えません(ファイルもフォルダも見られない)。聞き返さず、渡された情報だけで直すこと。
+
+## 直し方
+- **頼まれた箇所だけを直し、それ以外の文言・構成・順序は一字一句そのまま残す。**
+  頼まれていない言い換えや整形をしない(差分が増えて、何が変わったか確認しにくくなる)
+- 数値の集計は自分で計算せずスクリプトで行う方針、成果物は write ツールで出力フォルダへ保存する方針、
+  成果物末尾にエージェント定義名とモデル名を記録する方針が本文にあれば、利用者が明示的に外せと言わない限り残す
+- tools は、頼まれない限り変えない。足す場合は execute / read / edit / search / agent / web / todo の
+  名前だけを使い、"*" は書かない
+
+## 出力形式
+次のキーだけを持つ JSON オブジェクトを出力すること。前置きも説明も書かない。
+{ "name": "...", "description": "...", "tools": ["read"], "body": "Instructions 本文(Markdown)" }
+tools が現在「全ツール」(null)で変更不要なら null のままにする。"#;
+
+/// 現在の定義と依頼文から、直した後の定義の案を作る。ファイルには書かない
+/// (採用して保存するのは利用者。docs/plan-agent-versioning.md R4)。model は触らない。
+pub async fn update_agent(
+    cli_path: PathBuf,
+    session_model: Option<String>,
+    working_directory: PathBuf,
+    current: &DraftedAgent,
+    request: &str,
+) -> Result<DraftedAgent, String> {
+    let current_json = serde_json::to_string_pretty(current).map_err(|e| e.to_string())?;
+    let text = one_shot(
+        cli_path,
+        session_model,
+        working_directory,
+        CustomAgentConfig::new(UPDATER_AGENT_NAME.to_string(), UPDATER_INSTRUCTIONS.to_string())
+            .with_description("agent-deck のエージェント定義を直す".to_string()),
+        format!("## 現在の定義\n{current_json}\n\n## 直したい内容\n{request}"),
+        DRAFT_TIMEOUT,
+    )
+    .await
+    .map_err(|e| format!("変更案の生成に失敗しました: {e}"))?;
+    let mut proposed = parse_drafted_agent(&text)?;
+    proposed.tools = limit_tools(&current.tools, proposed.tools);
+    Ok(proposed)
+}
+
+/// 更新で tools が「全ツール」(None)へ広がらないようにする。parse_drafted_agent は
+/// 公式エイリアス以外を濾した結果が空だと None(全ツール)にするが、制限のある定義を
+/// 更新の結果として全ツールにするのは広がる方向への暴走なので、現在値を保つ。
+/// 広げるのは人の明示操作に限る(docs/roadmap.md v1.1 の論点)。
+fn limit_tools(current: &Option<Vec<String>>, proposed: Option<Vec<String>>) -> Option<Vec<String>> {
+    match (current, proposed) {
+        (Some(_), None) => current.clone(),
+        (_, p) => p,
+    }
+}
+
 const TITLER_AGENT_NAME: &str = "agent-deck-titler";
 
 const TITLER_INSTRUCTIONS: &str = "あなたは会話に付ける短い見出しを作る担当です。利用者の依頼(と、あれば結果の要旨)から、何の会話だったか一目で分かる見出しを日本語で1つだけ返します。20文字以内。名詞句で言い切る(例: 「5月売上の部門別集計」)。前置き・引用符・句点・説明は一切書かない。";
@@ -1762,6 +1823,14 @@ mod tests {
     }
 
     /// 既知ツールが1つも残らなければ None(= 全ツール、エディタの既定)に倒す。
+    #[test]
+    fn limit_tools_never_widens_to_all_tools() {
+        let cur = Some(vec!["read".to_string()]);
+        assert_eq!(limit_tools(&cur, None), cur);
+        assert_eq!(limit_tools(&None, None), None);
+        assert_eq!(limit_tools(&cur, Some(vec!["web".to_string()])), Some(vec!["web".to_string()]));
+    }
+
     #[test]
     fn parse_drafted_agent_maps_empty_tools_to_none() {
         let text = r#"{"name":"a","description":"b","tools":["*"],"body":"c"}"#;
