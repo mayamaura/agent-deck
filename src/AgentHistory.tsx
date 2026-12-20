@@ -1,0 +1,85 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useContextMenu } from "./contextMenu";
+import type { AgentDiffLine, AgentVersion } from "./types";
+
+const MARK: Record<AgentDiffLine["kind"], string> = { add: "+", del: "−", ctx: " ", hunk: "@" };
+
+/** 個人定義の変更履歴(docs/plan-agent-versioning.md 段階1: 一覧と差分の表示のみ)。
+ * 開いたときに取得する(git を呼ぶので、閉じている間は何もしない)。 */
+export default function AgentHistory({ agentId, reloadKey }: { agentId: string; reloadKey: string | null }) {
+  const [open, setOpen] = useState(false);
+  const [versions, setVersions] = useState<AgentVersion[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [base, setBase] = useState<string | null>(null); // null = 直前の版との比較
+  const [diff, setDiff] = useState<AgentDiffLine[]>([]);
+  const { menu, openMenu } = useContextMenu();
+
+  useEffect(() => {
+    if (!open) return;
+    invoke<AgentVersion[]>("list_agent_versions", { agentId })
+      .then((vs) => {
+        setVersions(vs);
+        setError(null);
+        setSelected(vs[0]?.id ?? null);
+        setBase(null);
+      })
+      .catch((e) => setError(String(e)));
+  }, [open, agentId, reloadKey]);
+
+  useEffect(() => {
+    if (!selected) {
+      setDiff([]);
+      return;
+    }
+    invoke<AgentDiffLine[]>("get_agent_diff", { agentId, version: selected, from: base })
+      .then(setDiff)
+      .catch((e) => setError(String(e)));
+  }, [agentId, selected, base]);
+
+  const label = (v: AgentVersion) => `${v.shortId}  ${new Date(v.time).toLocaleString("ja-JP")}  ${v.author}  ${v.message}`;
+
+  return (
+    <details className="definition-editor" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>変更履歴</summary>
+      {error && <p className="error">⚠ {error}</p>}
+      {open && !error && versions.length === 0 && <p className="muted">まだ履歴がありません。</p>}
+      <ul className="history-list">
+        {versions.map((v) => (
+          <li
+            key={v.id}
+            className={v.id === selected ? "selected" : ""}
+            onClick={() => {
+              setSelected(v.id);
+              setBase(null);
+            }}
+            onContextMenu={(e) =>
+              openMenu(e, [
+                { label: "差分を見る", onClick: () => { setSelected(v.id); setBase(null); } },
+                ...(selected && selected !== v.id
+                  ? [{ label: "選んだ版と比較", onClick: () => { setBase(v.id); } }]
+                  : []),
+                { label: "差分をコピー", onClick: () => void navigator.clipboard.writeText(diffText(diff)) },
+              ])
+            }
+          >
+            {label(v)}
+          </li>
+        ))}
+      </ul>
+      {selected && (
+        <pre className="diff-view" onContextMenu={(e) => openMenu(e, [{ label: "差分をコピー", onClick: () => void navigator.clipboard.writeText(diffText(diff)) }])}>
+          {diff.length === 0 ? "(差分なし)" : diff.map((l, i) => (
+            <div key={i} className={`diff-${l.kind}`}>{MARK[l.kind]} {l.text}</div>
+          ))}
+        </pre>
+      )}
+      {menu}
+    </details>
+  );
+}
+
+function diffText(lines: AgentDiffLine[]): string {
+  return lines.map((l) => (l.kind === "hunk" ? l.text : `${MARK[l.kind]} ${l.text}`)).join("\n");
+}

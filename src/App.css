@@ -943,3 +943,12 @@ tbody tr:hover {
     transition: none !important;
   }
 }
+
+/* 定義の変更履歴(AgentHistory.tsx)。色だけに頼らず +/− 記号を併用している */
+.history-list { list-style: none; margin: 4px 0; padding: 0; max-height: 160px; overflow: auto; font-size: 13px; }
+.history-list li { padding: 2px 6px; cursor: pointer; white-space: nowrap; }
+.history-list li.selected { background: rgba(120, 140, 255, 0.2); }
+.diff-view { margin: 4px 0; padding: 6px; max-height: 320px; overflow: auto; font-size: 13px; white-space: pre-wrap; }
+.diff-add { background: rgba(60, 180, 90, 0.2); }
+.diff-del { background: rgba(220, 70, 70, 0.2); }
+.diff-hunk { opacity: 0.6; }

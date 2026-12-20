@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
+import AgentHistory from "./AgentHistory";
 import type { AgentDefinitionDto, AgentSettings, DraftedAgent, ModelCatalog, ModelOption } from "./types";
 import {
   AGENT_TOOL_OPTIONS,
@@ -523,6 +524,7 @@ export default function AgentEditor({ agentId }: { agentId: string }) {
           )}
         </div>
       )}
+      {definition?.scope === "personal" && <AgentHistory agentId={id} reloadKey={defSaveStatus} />}
       <div className="config-form">
         <h3>入出力設定</h3>
         <label>

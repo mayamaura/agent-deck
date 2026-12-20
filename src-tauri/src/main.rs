@@ -11,6 +11,7 @@ mod permissions;
 mod schedule;
 mod sync;
 mod update;
+mod versions;
 
 use config::{AgentSettings, AppConfig};
 use std::collections::{HashMap, VecDeque};
@@ -73,6 +74,32 @@ fn personal_scan_dirs(cfg: &AppConfig, data_dir: &Path) -> Result<Vec<PathBuf>, 
     } else {
         Ok(cfg.agent_dirs.clone())
     }
+}
+
+/// 個人定義の変更履歴(versions.rs)。作業ツリーは個人定義フォルダの先頭。
+fn history(data_dir: &Path) -> Result<versions::History, String> {
+    let cfg = config::load_app_config(data_dir)?;
+    Ok(versions::History::new(data_dir, &config::personal_agent_dir(&cfg, data_dir)?))
+}
+
+/// 定義の変更後に 1 版記録する。履歴の失敗で保存自体は失敗させない
+/// (理由は「変更履歴」タブを開いたとき list_agent_versions のエラーとして出る)。
+fn record_version(data_dir: &Path, message: &str) {
+    if let Ok(h) = history(data_dir) {
+        let _ = h.record("人", message);
+    }
+}
+
+#[tauri::command]
+fn list_agent_versions(state: State<AppState>, agent_id: String) -> Result<Vec<versions::Version>, String> {
+    validate_agent_id(&agent_id)?;
+    history(state.data_dir()?)?.list(&agent_id)
+}
+
+#[tauri::command]
+fn get_agent_diff(state: State<AppState>, agent_id: String, version: String, from: Option<String>) -> Result<Vec<versions::DiffLine>, String> {
+    validate_agent_id(&agent_id)?;
+    history(state.data_dir()?)?.diff(&agent_id, &version, from.as_deref())
 }
 
 /// エージェント ID をファイル名の一部として使う箇所(create_agent_definition)向けの検証。
@@ -222,8 +249,12 @@ fn save_agent_definition(
         .find(|d| d.id == agent_id && d.scope == agents::AgentScope::Personal)
         .ok_or_else(|| format!("個人のエージェント定義が見つかりません(共有定義は編集できません): {agent_id}"))?;
     let content = render_agent_md(&name, &description, &model, &tools, &body);
+    // 保存前の状態を先に記録する(アプリ外で直された分を上書きで失わないため)
+    record_version(data_dir, "(アプリ外での変更)");
     std::fs::write(&existing.source_path, content)
-        .map_err(|e| format!("{} に保存できません: {e}", existing.source_path.display()))
+        .map_err(|e| format!("{} に保存できません: {e}", existing.source_path.display()))?;
+    record_version(data_dir, &format!("{agent_id} を保存"));
+    Ok(())
 }
 
 #[tauri::command]
@@ -248,7 +279,9 @@ fn create_agent_definition(
     let target_dir = config::personal_agent_dir(&cfg, data_dir)?;
     let path = target_dir.join(format!("{agent_id}.agent.md"));
     let content = render_agent_md(&name, &description, &model, &tools, &body);
-    std::fs::write(&path, content).map_err(|e| format!("{} に保存できません: {e}", path.display()))
+    std::fs::write(&path, content).map_err(|e| format!("{} に保存できません: {e}", path.display()))?;
+    record_version(data_dir, &format!("{agent_id} を作成"));
+    Ok(())
 }
 
 /// 共有定義を同じ id で個人スコープへコピーする(「複製して編集」。決定ログ 2026-08-12)。
@@ -321,7 +354,9 @@ fn duplicate_agent(state: State<AppState>, agent_id: String) -> Result<(), Strin
     let dest = target_dir.join(format!("{agent_id}.agent.md"));
     let text = std::fs::read_to_string(&shared.source_path)
         .map_err(|e| format!("{} を読めません: {e}", shared.source_path.display()))?;
-    std::fs::write(&dest, text).map_err(|e| format!("{} に保存できません: {e}", dest.display()))
+    std::fs::write(&dest, text).map_err(|e| format!("{} に保存できません: {e}", dest.display()))?;
+    record_version(data_dir, &format!("{agent_id} を共有定義から複製"));
+    Ok(())
 }
 
 /// 個人定義のエージェント ID(= ファイル名)を作成後に変更する(ユーザー要望)。
@@ -354,6 +389,7 @@ fn rename_agent_definition(state: State<AppState>, agent_id: String, new_id: Str
     std::fs::rename(&existing.source_path, &dest).map_err(|e| {
         format!("{} を {} に変更できません: {e}", existing.source_path.display(), dest.display())
     })?;
+    record_version(data_dir, &format!("{agent_id} を {new_id} に ID 変更"));
     rename_agent_data(data_dir, &agent_id, &new_id)
 }
 
@@ -400,7 +436,9 @@ fn delete_agent_definition(state: State<AppState>, agent_id: String) -> Result<(
         .find(|d| d.id == agent_id && d.scope == agents::AgentScope::Personal)
         .ok_or_else(|| format!("個人のエージェント定義が見つかりません: {agent_id}"))?;
     std::fs::remove_file(&existing.source_path)
-        .map_err(|e| format!("{} を削除できません: {e}", existing.source_path.display()))
+        .map_err(|e| format!("{} を削除できません: {e}", existing.source_path.display()))?;
+    record_version(data_dir, &format!("{agent_id} を削除"));
+    Ok(())
 }
 
 #[tauri::command]
@@ -1217,6 +1255,8 @@ fn main() {
             save_agent_config,
             get_agent_definition,
             save_agent_definition,
+            list_agent_versions,
+            get_agent_diff,
             create_agent_definition,
             draft_agent_definition,
             list_models,

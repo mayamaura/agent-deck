@@ -159,3 +159,17 @@ export type AppEvent =
   | { kind: "modelChanged"; sessionId: string; model: string };
 
 export const EVENT_CHANNEL = "agent://event";
+
+// src-tauri/src/versions.rs Version / DiffLine(定義の変更履歴)
+export interface AgentVersion {
+  id: string;
+  shortId: string;
+  time: string;
+  author: string;
+  message: string;
+}
+
+export interface AgentDiffLine {
+  kind: "add" | "del" | "ctx" | "hunk";
+  text: string;
+}
